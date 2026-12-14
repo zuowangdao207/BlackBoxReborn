@@ -21,17 +21,10 @@ public class WorkManagerProxy extends ClassInvocationStub {
 
     @Override
     protected Object getWho() {
-        try {
-            Context context = BlackBoxCore.getContext();
-            if (context != null) {
-                
-                Class<?> workManagerClass = Class.forName("androidx.work.WorkManager");
-                Method getInstanceMethod = workManagerClass.getMethod("getInstance", Context.class);
-                return getInstanceMethod.invoke(null, context);
-            }
-        } catch (Exception e) {
-            Slog.w(TAG, "Failed to get WorkManager instance", e);
-        }
+        // 绝不能在这里调 WorkManager.getInstance()：
+        // 它会在 guest 的 makeApplication 阶段触发 androidx.startup 初始化，
+        // 而我们此刻既没有正确的 Application 上下文，也没跑过 provider 初始化，
+        // 结果就是 IllegalStateException 把 guest 进程带崩（实测 mt.modder.hub）。
         return null;
     }
 

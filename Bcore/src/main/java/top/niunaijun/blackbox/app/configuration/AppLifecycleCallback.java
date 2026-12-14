@@ -42,6 +42,11 @@ public class AppLifecycleCallback implements Application.ActivityLifecycleCallba
 
     }
 
+    /** 进入 handleBindApplication 最早期（makeApplication 之前，目标 Application 可能随后崩溃）。 */
+    public void beforeBindApplication(String packageName, String processName, int userId) {
+
+    }
+
     public void beforeApplicationOnCreate(String packageName, String processName, Application application, int userId) {
 
     }

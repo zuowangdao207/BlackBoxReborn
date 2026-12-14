@@ -362,6 +362,14 @@ public class BActivityThread extends IBActivityThread.Stub {
             CrashHandler.create();
         } catch (Throwable ignored) {
         }
+        // 最早期钩子：此时目标 Application 还没实例化，加固壳杀进程也不会影响这次通知，
+        // 动态分析需要在这里先落地，否则 makeApplication 崩掉就什么都抓不到。
+        try {
+            for (AppLifecycleCallback cb : BlackBoxCore.get().getAppLifecycleCallbacks()) {
+                cb.beforeBindApplication(packageName, processName, BActivityThread.getUserId());
+            }
+        } catch (Throwable ignored) {
+        }
 
         PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, BActivityThread.getUserId());
         ApplicationInfo applicationInfo = packageInfo.applicationInfo;
@@ -475,13 +483,24 @@ public class BActivityThread extends IBActivityThread.Stub {
             installProviders(mInitialApplication, bindData.processName, bindData.providers);
 
             onBeforeApplicationOnCreate(packageName, processName, application);
-            AppInstrumentation.get().callApplicationOnCreate(application);
-            onAfterApplicationOnCreate(packageName, processName, application);
+            // 目标 Application.onCreate 里可能被加固壳主动 abort/退栈（360 的 libMTProtect 就会），
+            // 这里不能把异常抛回去：抛出去 binder 立刻死，宿主侧只能看到 DeadObjectException，
+            // 而且动态分析的 dump 线程也一起没了。改为吞掉并继续，进程留在原地继续 dump。
+            try {
+                AppInstrumentation.get().callApplicationOnCreate(application);
+            } catch (Throwable appOnCreateError) {
+                Slog.e(TAG, "Application.onCreate 抛异常，进程继续存活以完成 dex 抓取: " + appOnCreateError);
+                appOnCreateError.printStackTrace();
+            }
+            try {
+                onAfterApplicationOnCreate(packageName, processName, application);
+            } catch (Throwable ignored) {
+            }
 
             HookManager.get().checkEnv(HCallbackProxy.class);
         } catch (Exception e) {
             Slog.e(TAG, "Critical error in handleBindApplication", e);
-            throw new RuntimeException("Unable to makeApplication", e);
+            e.printStackTrace();
         }
     }
     
