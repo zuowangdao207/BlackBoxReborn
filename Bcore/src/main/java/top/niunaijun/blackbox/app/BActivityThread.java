@@ -438,8 +438,12 @@ public class BActivityThread extends IBActivityThread.Stub {
             
             try {
                 application = BRLoadedApk.get(loadedApk).makeApplication(false, null);
-            } catch (Exception makeAppException) {
+            } catch (Throwable makeAppException) {
+                // 必须捕 Throwable：加固壳的 Application 静态初始化常抛
+                // ExceptionInInitializerError / UnsatisfiedLinkError / NoClassDefFoundError，
+                // 这些都不是 Exception，漏出去就是进程级死亡（宿主只看到 DeadObjectException）
                 Slog.e(TAG, "Failed to makeApplication, trying fallback approach", makeAppException);
+                makeAppException.printStackTrace();
                 application = null;
             }
             
@@ -450,8 +454,9 @@ public class BActivityThread extends IBActivityThread.Stub {
                 
                 try {
                     application = BRLoadedApk.get(loadedApk).makeApplication(true, null);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     Slog.e(TAG, "Fallback makeApplication also failed", e);
+                    e.printStackTrace();
                 }
                 
                 
@@ -464,41 +469,58 @@ public class BActivityThread extends IBActivityThread.Stub {
                             Slog.e(TAG, "Even package context is null, this is critical");
                             throw new RuntimeException("Unable to create application context");
                         }
-                    } catch (Exception contextException) {
+                    } catch (Throwable contextException) {
                         Slog.e(TAG, "Failed to create fallback application context", contextException);
-                        throw new RuntimeException("Unable to makeApplication - all fallback attempts failed", contextException);
+                        // 最后一档：造一个纯 android.app.Application 顶上，让进程活下来，
+                        // 动态分析的 dump 线程才有机会把已加载的 dex 抓完
+                        try {
+                            Application bare = new Application();
+                            java.lang.reflect.Method attach = android.content.ContextWrapper.class
+                                    .getDeclaredMethod("attachBaseContext", android.content.Context.class);
+                            attach.setAccessible(true);
+                            attach.invoke(bare, packageContext);
+                            application = bare;
+                            Slog.w(TAG, "已用裸 Application 顶替，进程继续运行以完成 dex 抓取");
+                        } catch (Throwable t2) {
+                            Slog.e(TAG, "裸 Application 也失败: " + t2);
+                            application = null;
+                        }
                     }
                 }
             }
             
             if (application == null) {
-                Slog.e(TAG, "makeApplication application Error! All attempts failed");
-                throw new RuntimeException("Unable to create application - all creation methods failed");
+                Slog.e(TAG, "makeApplication 全部失败，仍继续执行（不抛异常，保住进程与 dump 线程）");
             }
             
-            mInitialApplication = application;
-            BRActivityThread.get(BlackBoxCore.mainThread())._set_mInitialApplication(mInitialApplication);
-            ContextCompat.fix((Context) BRActivityThread.get(BlackBoxCore.mainThread()).getSystemContext());
-            ContextCompat.fix(mInitialApplication);
-            installProviders(mInitialApplication, bindData.processName, bindData.providers);
-
-            onBeforeApplicationOnCreate(packageName, processName, application);
+            if (application != null) {
+                mInitialApplication = application;
+                BRActivityThread.get(BlackBoxCore.mainThread())._set_mInitialApplication(mInitialApplication);
+                ContextCompat.fix((Context) BRActivityThread.get(BlackBoxCore.mainThread()).getSystemContext());
+                ContextCompat.fix(mInitialApplication);
+                try {
+                    installProviders(mInitialApplication, bindData.processName, bindData.providers);
+                } catch (Throwable pt) {
+                    Slog.w(TAG, "installProviders 失败（继续）: " + pt);
+                }
+                onBeforeApplicationOnCreate(packageName, processName, application);
+            }
             // 目标 Application.onCreate 里可能被加固壳主动 abort/退栈（360 的 libMTProtect 就会），
             // 这里不能把异常抛回去：抛出去 binder 立刻死，宿主侧只能看到 DeadObjectException，
             // 而且动态分析的 dump 线程也一起没了。改为吞掉并继续，进程留在原地继续 dump。
             try {
-                AppInstrumentation.get().callApplicationOnCreate(application);
+                if (application != null) AppInstrumentation.get().callApplicationOnCreate(application);
             } catch (Throwable appOnCreateError) {
                 Slog.e(TAG, "Application.onCreate 抛异常，进程继续存活以完成 dex 抓取: " + appOnCreateError);
                 appOnCreateError.printStackTrace();
             }
             try {
-                onAfterApplicationOnCreate(packageName, processName, application);
+                if (application != null) onAfterApplicationOnCreate(packageName, processName, application);
             } catch (Throwable ignored) {
             }
 
             HookManager.get().checkEnv(HCallbackProxy.class);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Slog.e(TAG, "Critical error in handleBindApplication", e);
             e.printStackTrace();
         }
