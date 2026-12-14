@@ -710,9 +710,15 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 bPackageSettings.setInstalled(true, userId);
                 bPackageSettings.save();
             }
-            mComponentResolver.removeAllComponents(bPackageSettings.pkg);
-            mComponentResolver.addAllComponents(bPackageSettings.pkg);
-            mSettings.scanPackage(aPackage.packageName);
+            // 组件注册失败不应让整次安装失败：反射构造的 Package 组件列表可能为空/不完整
+            try {
+                mComponentResolver.removeAllComponents(bPackageSettings.pkg);
+                mComponentResolver.addAllComponents(bPackageSettings.pkg);
+                mSettings.scanPackage(aPackage.packageName);
+            } catch (Throwable t) {
+                Slog.w(TAG, "register components failed (install kept): " + t);
+                t.printStackTrace();
+            }
             onPackageInstalled(bPackageSettings.pkg.packageName, userId);
             return result;
         } catch (Throwable t) {
@@ -765,6 +771,21 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
 
             // applicationInfo
             pkg.applicationInfo = pi.applicationInfo;
+
+            // 关键：API 34 反射构造的 Package 没有走 PackageParser，baseCodePath/codePath 全是 null。
+            // 下游 CopyExecutor 里 new File(baseCodePath) 直接 NPE，装包必然失败且报错无信息。
+            try {
+                pkg.baseCodePath = pi.applicationInfo != null && pi.applicationInfo.sourceDir != null
+                        ? pi.applicationInfo.sourceDir : file;
+                try {
+                    java.lang.reflect.Field cf = pkgClass.getDeclaredField("codePath");
+                    cf.setAccessible(true);
+                    cf.set(pkg, pkg.baseCodePath);
+                } catch (Throwable ignore) { }
+                Slog.d(TAG, "parserApkCompat baseCodePath=" + pkg.baseCodePath);
+            } catch (Throwable t) {
+                Slog.w(TAG, "set baseCodePath failed: " + t);
+            }
 
             // mSignatures — set via reflection (field may be private)
             android.content.pm.Signature[] sigs =
