@@ -1102,6 +1102,15 @@ public class BlackBoxCore extends ClientConfiguration {
         return StoragePermissionHelper.REQUEST_CODE_MANAGE_STORAGE;
     }
 
+    /** 显式触发 guest 的 Application.onCreate（不依赖 launcher activity 解析）。 */
+    public boolean bindApplication(String packageName, String processName, int userId) {
+        try {
+            return getBActivityManager().bindApplication(packageName, processName, userId);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public boolean launchApk(String packageName, int userId) {
         onBeforeMainLaunchApk(packageName, userId);
         

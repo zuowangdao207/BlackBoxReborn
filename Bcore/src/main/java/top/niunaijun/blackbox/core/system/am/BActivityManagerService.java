@@ -328,6 +328,25 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     }
 
     @Override
+    public boolean bindApplication(String packageName, String processName, int userId) throws RemoteException {
+        // 只靠 initProcess 不会走 bindApplication，guest 的 Application.onCreate 不会执行，
+        // 动态分析（AppLifecycleCallback）也就永远不会触发。这里给一条显式通道。
+        ProcessRecord processRecord = BProcessManagerService.get().startProcessLocked(packageName, processName, userId, -1, Binder.getCallingPid());
+        if (processRecord == null || processRecord.bActivityThread == null) {
+            Slog.w("BActivityManagerService", "bindApplication: no process/thread for " + packageName);
+            return false;
+        }
+        try {
+            processRecord.bActivityThread.bindApplication();
+            Slog.d("BActivityManagerService", "bindApplication sent: " + packageName + "/" + processName);
+            return true;
+        } catch (Throwable t) {
+            Slog.w("BActivityManagerService", "bindApplication failed: " + t);
+            return false;
+        }
+    }
+
+    @Override
     public void restartProcess(String packageName, String processName, int userId) throws RemoteException {
         BProcessManagerService.get().restartAppProcess(packageName, processName, userId);
     }

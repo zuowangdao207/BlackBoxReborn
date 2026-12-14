@@ -73,6 +73,20 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
         return null;
     }
 
+    public boolean bindApplication(String packageName, String processName, int userId) {
+        try {
+            IBActivityManagerService service = getService();
+            if (service == null) {
+                Slog.w(TAG, "bindApplication: service null");
+                return false;
+            }
+            return service.bindApplication(packageName, processName, userId);
+        } catch (Throwable t) {
+            Slog.w(TAG, "bindApplication error: " + t);
+            return false;
+        }
+    }
+
     public void restartProcess(String packageName, String processName, int userId) {
         try {
             IBActivityManagerService service = getService();
