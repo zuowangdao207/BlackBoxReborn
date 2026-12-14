@@ -331,19 +331,30 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     public boolean bindApplication(String packageName, String processName, int userId) throws RemoteException {
         // 只靠 initProcess 不会走 bindApplication，guest 的 Application.onCreate 不会执行，
         // 动态分析（AppLifecycleCallback）也就永远不会触发。这里给一条显式通道。
-        ProcessRecord processRecord = BProcessManagerService.get().startProcessLocked(packageName, processName, userId, -1, Binder.getCallingPid());
-        if (processRecord == null || processRecord.bActivityThread == null) {
-            Slog.w("BActivityManagerService", "bindApplication: no process/thread for " + packageName);
-            return false;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            ProcessRecord processRecord = BProcessManagerService.get()
+                    .startProcessLocked(packageName, processName, userId, -1, Binder.getCallingPid());
+            if (processRecord == null) {
+                Slog.w("BActivityManagerService", "bindApplication#" + attempt
+                        + ": startProcessLocked 返回 null（stub 进程未响应 binder）pkg=" + packageName);
+            } else if (processRecord.bActivityThread == null) {
+                Slog.w("BActivityManagerService", "bindApplication#" + attempt
+                        + ": bActivityThread 为 null（客户端未 attach）pkg=" + packageName + " pid=" + processRecord.pid);
+            } else {
+                try {
+                    processRecord.bActivityThread.bindApplication();
+                    Slog.d("BActivityManagerService", "bindApplication#sent: " + packageName + "/" + processName
+                            + " pid=" + processRecord.pid);
+                    return true;
+                } catch (Throwable t) {
+                    Slog.w("BActivityManagerService", "bindApplication#" + attempt + " 抛异常: "
+                            + t.getClass().getSimpleName() + ": " + t.getMessage());
+                }
+            }
+            try { Thread.sleep(400); } catch (InterruptedException ie) { break; }
         }
-        try {
-            processRecord.bActivityThread.bindApplication();
-            Slog.d("BActivityManagerService", "bindApplication sent: " + packageName + "/" + processName);
-            return true;
-        } catch (Throwable t) {
-            Slog.w("BActivityManagerService", "bindApplication failed: " + t);
-            return false;
-        }
+        Slog.e("BActivityManagerService", "bindApplication 全部重试失败: " + packageName);
+        return false;
     }
 
     @Override
