@@ -25,11 +25,27 @@ public class NativeUtils {
             nativeLibDir.mkdirs();
         }
         try (ZipFile zipfile = new ZipFile(apk.getAbsolutePath())) {
-            if (findAndCopyNativeLib(zipfile, Build.CPU_ABI, nativeLibDir)) {
-                return;
+            // Build.CPU_ABI 在部分机型上返回空串或与 APK 内目录不一致，改为按 SUPPORTED_ABIS 逐个尝试，
+            // 且单 ABI 失败不再抛异常中断整次装包（原实现一抛就被 CopyExecutor 变成 install apk error.）
+            String[] abis = Build.SUPPORTED_ABIS;
+            if (abis == null || abis.length == 0) {
+                abis = new String[]{Build.CPU_ABI, "armeabi-v7a", "armeabi"};
             }
-
-            findAndCopyNativeLib(zipfile, "armeabi", nativeLibDir);
+            for (String abi : abis) {
+                if (abi == null || abi.isEmpty()) continue;
+                try {
+                    if (findAndCopyNativeLib(zipfile, abi, nativeLibDir)) {
+                        return;
+                    }
+                } catch (Throwable t) {
+                    Log.e(TAG, "copyNativeLib(" + abi + ") failed: " + t);
+                }
+            }
+            try {
+                findAndCopyNativeLib(zipfile, "armeabi", nativeLibDir);
+            } catch (Throwable t) {
+                Log.e(TAG, "copyNativeLib(armeabi) failed: " + t);
+            }
         } finally {
             Log.d(TAG, "Done! +" + (System.currentTimeMillis() - startTime) + "ms");
         }

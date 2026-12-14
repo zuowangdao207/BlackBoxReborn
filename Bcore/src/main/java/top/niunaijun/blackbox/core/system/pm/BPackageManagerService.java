@@ -716,7 +716,12 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             onPackageInstalled(bPackageSettings.pkg.packageName, userId);
             return result;
         } catch (Throwable t) {
+            Slog.e(TAG, "installPackageAsUserLocked exception: " + t);
             t.printStackTrace();
+            // 原来直接 return result（msg 为空、success=false），上层只能显示 "安装失败 - null"，
+            // 这里把异常类型与消息回填，UI 才能看到真实原因
+            return result.installError("install exception: " + t.getClass().getSimpleName()
+                    + ": " + t.getMessage());
         } finally {
             if (apkFile != null && option.isFlag(InstallOption.FLAG_URI_FILE)) {
                 FileUtils.deleteDir(apkFile);
